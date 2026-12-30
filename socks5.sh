@@ -448,7 +448,7 @@ main() {
 
     load core.sh
     # create a socks5 config
-    add socks 1080 123 123
+    add socks 8888 123 123
     # remove tmp dir and exit.
     exit_and_del_tmpdir ok
 }
