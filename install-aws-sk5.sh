@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# AWS EC2 / 通用单网卡 Linux 高性能 SOCKS5 + FastUDP (省流40%) 1秒极速免编译一键脚本
-# - 预编译纯静态二进制 (x86_64 musl static，零动态库依赖，无需 apt/yum，无需安装 gcc，1~2 秒装完！)
-# - 默认配置：端口 8888 | 账号 123 | 密码 123 （可通过环境变量 SK5_PORT / SK5_USER / SK5_PASS 覆盖）
+# AWS EC2 / 通用单网卡 Linux 纯私有 FastUDP v2 (省流 80%+ · 零 TCP 代理暴露面) 1秒极速一键脚本
+# - 预编译纯静态二进制 (x86_64 musl static，零外部依赖，免 apt/yum，免安装 gcc，1~2 秒装完)
+# - 彻底移除标准 TCP SOCKS5 监听，仅监听单端口 UDP 8888 (非 0xF5+账密CRC 探测包 100% 静默黑洞丢弃，彻底防扫号)
 # - 绑定 0.0.0.0:8888，完美兼容 AWS换IP.py 开关主网卡“自动分配公网IPv4”秒换 IP，全程免重启！
 # ==============================================================================
 set -euo pipefail
@@ -33,15 +33,15 @@ if command -v iptables >/dev/null 2>&1; then
   iptables -C OUTPUT -p tcp --dport 587 -j DROP 2>/dev/null || iptables -I OUTPUT 1 -p tcp --dport 587 -j DROP || true
 fi
 
-# 自动停用可能抢占 8888 端口的旧版代理服务 (xray / danted / sockd / gost 等)
-for old_svc in xray danted sockd microsocks gost v2ray sing-box 3proxy; do
+# 自动停用旧版代理服务 (xray / danted / sockd / gost 等)，关闭所有 TCP 代理监听暴露面
+for old_svc in xray danted sockd microsocks gost v2ray sing-box 3proxy accel-ppp xl2tpd; do
   systemctl disable --now "${old_svc}.service" 2>/dev/null || true
 done
 if command -v fuser >/dev/null 2>&1; then
   fuser -k "${SK5_PORT}/tcp" "${SK5_PORT}/udp" 2>/dev/null || true
 fi
 
-echo ">>> [2/4] 下载 GitHub 预编译纯静态零依赖二进制 aws-sk5d..."
+echo ">>> [2/4] 下载 GitHub 预编译纯静态零依赖二进制 aws-sk5d (FastUDP v2)..."
 ARCH="$(uname -m)"
 INSTALLED_PREBUILT=0
 if [[ "$ARCH" == "x86_64" || "$ARCH" == "amd64" ]]; then
@@ -51,7 +51,6 @@ if [[ "$ARCH" == "x86_64" || "$ARCH" == "amd64" ]]; then
   elif command -v wget >/dev/null 2>&1; then
     wget -q --timeout=20 "$BIN_URL" -O /usr/local/sbin/aws-sk5d.new || true
   fi
-  # 校验 ELF 魔数 (7f 45 4c 46)，确认下载完整有效
   if [[ -s /usr/local/sbin/aws-sk5d.new ]] && [[ "$(head -c 4 /usr/local/sbin/aws-sk5d.new | od -An -tx1 | tr -d ' \n')" == "7f454c46" ]]; then
     chmod 755 /usr/local/sbin/aws-sk5d.new
     mv -f /usr/local/sbin/aws-sk5d.new /usr/local/sbin/aws-sk5d
@@ -73,15 +72,15 @@ if [[ "$INSTALLED_PREBUILT" -ne 1 ]]; then
   fi
   mkdir -p /usr/local/src
   curl -fsSL "https://raw.githubusercontent.com/meyuteng/meyuteng/main/aws-sk5d.c" -o /usr/local/src/aws-sk5d.c
-  gcc -O3 -pthread /usr/local/src/aws-sk5d.c -o /usr/local/sbin/aws-sk5d.new -lz
+  gcc -O3 /usr/local/src/aws-sk5d.c -o /usr/local/sbin/aws-sk5d.new -lz
   chmod 755 /usr/local/sbin/aws-sk5d.new
   mv -f /usr/local/sbin/aws-sk5d.new /usr/local/sbin/aws-sk5d
 fi
 
-echo ">>> [3/4] 注册 systemd 开机自启服务并放行本机系统防火墙..."
+echo ">>> [3/4] 注册 systemd 开机自启服务并收敛本机系统防火墙为单 UDP 端口..."
 cat <<UNIT > /etc/systemd/system/aws-sk5d.service
 [Unit]
-Description=AWS High-Performance SOCKS5 + FastUDP (40%% Egress Saver)
+Description=FastUDP v2 Pure-UDP Zero-Exposure Proxy (80%% Egress Saver)
 After=network-online.target
 Wants=network-online.target
 
@@ -101,21 +100,21 @@ systemctl enable --now aws-sk5d.service
 systemctl restart aws-sk5d.service
 
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
-  ufw allow "${SK5_PORT}/tcp" >/dev/null 2>&1 || true
   ufw allow "${SK5_PORT}/udp" >/dev/null 2>&1 || true
-  ufw allow 20000:50000/udp >/dev/null 2>&1 || true
+  ufw delete allow "${SK5_PORT}/tcp" >/dev/null 2>&1 || true
+  ufw delete allow 20000:50000/udp >/dev/null 2>&1 || true
 fi
 if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
-  firewall-cmd --permanent --add-port="${SK5_PORT}/tcp" >/dev/null 2>&1 || true
   firewall-cmd --permanent --add-port="${SK5_PORT}/udp" >/dev/null 2>&1 || true
-  firewall-cmd --permanent --add-port=20000-50000/udp >/dev/null 2>&1 || true
+  firewall-cmd --permanent --remove-port="${SK5_PORT}/tcp" >/dev/null 2>&1 || true
+  firewall-cmd --permanent --remove-port=20000-50000/udp >/dev/null 2>&1 || true
   firewall-cmd --reload >/dev/null 2>&1 || true
 fi
 
 echo ">>> [4/4] 验证服务运行状态..."
-sleep 0.5
+sleep 0.4
 if systemctl is-active --quiet aws-sk5d.service; then
-  echo "  [OK] aws-sk5d.service 运行正常 (TCP:${SK5_PORT} 标准SK5 + UDP:${SK5_PORT} FastUDP省流40%)"
+  echo "  [OK] aws-sk5d.service 运行正常 (仅监听 UDP:${SK5_PORT} 纯私有 FastUDP v2，省流 80%+，0 TCP 暴露)"
 else
   echo "  [FAIL] 服务启动失败：" >&2
   journalctl -u aws-sk5d.service -n 20 --no-pager >&2
