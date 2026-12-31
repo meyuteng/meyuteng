@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# AWS EC2 / 通用单网卡 Linux 纯私有 FastUDP v2 (省流 80%+ · 零 TCP 代理暴露面) 1秒极速一键脚本
+# AWS EC2 / 通用单网卡 Linux 纯私有 FastUDP v3 (省流 85%+ · 零 TCP 代理暴露面) 1秒极速一键脚本
 # - 预编译纯静态二进制 (x86_64 musl static，零外部依赖，免 apt/yum，免安装 gcc，1~2 秒装完)
 # - 彻底移除标准 TCP SOCKS5 监听，仅监听单端口 UDP 8888 (非 0xF5+账密CRC 探测包 100% 静默黑洞丢弃，彻底防扫号)
 # - 绑定 0.0.0.0:8888，完美兼容 AWS换IP.py 开关主网卡“自动分配公网IPv4”秒换 IP，全程免重启！
@@ -41,7 +41,7 @@ if command -v fuser >/dev/null 2>&1; then
   fuser -k "${SK5_PORT}/tcp" "${SK5_PORT}/udp" 2>/dev/null || true
 fi
 
-echo ">>> [2/4] 下载 GitHub 预编译纯静态零依赖二进制 aws-sk5d (FastUDP v2)..."
+echo ">>> [2/4] 下载 GitHub 预编译纯静态零依赖二进制 aws-sk5d (FastUDP v3)..."
 ARCH="$(uname -m)"
 INSTALLED_PREBUILT=0
 if [[ "$ARCH" == "x86_64" || "$ARCH" == "amd64" ]]; then
@@ -80,7 +80,7 @@ fi
 echo ">>> [3/4] 注册 systemd 开机自启服务并收敛本机系统防火墙为单 UDP 端口..."
 cat <<UNIT > /etc/systemd/system/aws-sk5d.service
 [Unit]
-Description=FastUDP v2 Pure-UDP Zero-Exposure Proxy (80%% Egress Saver)
+Description=FastUDP v3 Pure-UDP Zero-Exposure Proxy (85%% Egress Saver)
 After=network-online.target
 Wants=network-online.target
 
@@ -114,7 +114,7 @@ fi
 echo ">>> [4/4] 验证服务运行状态..."
 sleep 0.4
 if systemctl is-active --quiet aws-sk5d.service; then
-  echo "  [OK] aws-sk5d.service 运行正常 (仅监听 UDP:${SK5_PORT} 纯私有 FastUDP v2，省流 80%+，0 TCP 暴露)"
+  echo "  [OK] aws-sk5d.service 运行正常 (仅监听 UDP:${SK5_PORT} 纯私有 FastUDP v3，省流 85%+，0 TCP 暴露)"
 else
   echo "  [FAIL] 服务启动失败：" >&2
   journalctl -u aws-sk5d.service -n 20 --no-pager >&2
