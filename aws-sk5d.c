@@ -325,8 +325,8 @@ static void *fast_udp_worker(void *arg) {
     uint64_t rx_raw_bytes = 0, rx_wire_bytes = 0, tx_raw_bytes = 0, tx_wire_bytes = 0;
     uint64_t last_gc_ms = mono_ms();
 
-    uint8_t pkt[65536], raw_buf[65536], delta_buf[MAX_ANCHOR_BYTES];
-    uint8_t comp_xor[65536], comp_plain[65536], out_pkt[65552];
+    static uint8_t pkt[65536], raw_buf[65536], delta_buf[MAX_ANCHOR_BYTES];
+    static uint8_t comp_xor[65536], comp_plain[65536], out_pkt[65552];
     struct pollfd pfds[1 + MAX_FAST_SESS];
     int pfd_map[1 + MAX_FAST_SESS];
 
@@ -857,13 +857,15 @@ int main(int argc, char **argv) {
     snprintf(g_auth_pass, sizeof(g_auth_pass), "%s", argv[5]);
     g_auth_tag = calc_auth_tag(g_auth_user, g_auth_pass);
 
-    /* 启动 UDP :8888 FastUDP 0-RTT 省流引擎线程 */
+    pthread_attr_t fast_attr;
+    pthread_attr_init(&fast_attr);
+    pthread_attr_setdetachstate(&fast_attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&fast_attr, 1024 * 1024);
     pthread_t fast_tid;
-    if (pthread_create(&fast_tid, NULL, fast_udp_worker, NULL) != 0) {
+    if (pthread_create(&fast_tid, &fast_attr, fast_udp_worker, NULL) != 0) {
         fprintf(stderr, "Failed to start fast_udp_worker\n");
         return 1;
     }
-    pthread_detach(fast_tid);
 
     int lfd = socket(AF_INET, SOCK_STREAM, 0);
     if (lfd < 0) return 1;
@@ -879,7 +881,7 @@ int main(int argc, char **argv) {
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    pthread_attr_setstacksize(&attr, 512 * 1024);
+    pthread_attr_setstacksize(&attr, 1024 * 1024);
 
     for (;;) {
         struct sockaddr_in paddr;
