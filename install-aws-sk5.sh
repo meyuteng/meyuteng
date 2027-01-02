@@ -33,12 +33,35 @@ if command -v iptables >/dev/null 2>&1; then
   iptables -C OUTPUT -p tcp --dport 587 -j DROP 2>/dev/null || iptables -I OUTPUT 1 -p tcp --dport 587 -j DROP || true
 fi
 
-# 自动停用旧版代理服务 (xray / danted / sockd / gost 等)，关闭所有 TCP 代理监听暴露面
-for old_svc in xray danted sockd microsocks gost v2ray sing-box 3proxy accel-ppp xl2tpd; do
+# 自动停用并彻底卸载旧版 L2TP (accel-ppp / l2tp-firewall / xl2tpd / strongswan) 与旧版 SK5 (xray / danted 等)，仅保留纯私有 0xF5 协议
+for old_svc in accel-ppp l2tp-firewall xl2tpd strongswan strongswan-starter ipsec pptpd xray danted sockd microsocks gost v2ray sing-box 3proxy; do
   systemctl disable --now "${old_svc}.service" 2>/dev/null || true
 done
+if [[ -f /usr/local/sbin/l2tp-firewall.sh ]]; then
+  L2TP_NET="$(grep -oE '^NET="[^"]+"' /usr/local/sbin/l2tp-firewall.sh 2>/dev/null | cut -d'"' -f2 || true)"
+  L2TP_IF="$(grep -oE '^IF="[^"]+"' /usr/local/sbin/l2tp-firewall.sh 2>/dev/null | cut -d'"' -f2 || true)"
+  if [[ -n "${L2TP_NET:-}" ]]; then
+    iptables -t nat -D POSTROUTING -s "$L2TP_NET" -o "${L2TP_IF:-eth0}" -j MASQUERADE 2>/dev/null || true
+    iptables -D FORWARD -s "$L2TP_NET" -j ACCEPT 2>/dev/null || true
+    iptables -D FORWARD -d "$L2TP_NET" -j ACCEPT 2>/dev/null || true
+  fi
+fi
+if command -v iptables >/dev/null 2>&1; then
+  iptables -D INPUT -p udp --dport 1701 -j ACCEPT 2>/dev/null || true
+  iptables -t mangle -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || true
+fi
+rm -rf /etc/systemd/system/accel-ppp.service /etc/systemd/system/l2tp-firewall.service \
+       /etc/systemd/system/xray.service /etc/systemd/system/xray@.service /etc/systemd/system/xray.service.d \
+       /usr/local/sbin/l2tp-firewall.sh /usr/sbin/accel-pppd /usr/local/sbin/accel-pppd \
+       /usr/bin/accel-cmd /usr/local/bin/accel-cmd /usr/lib64/accel-ppp /usr/lib/accel-ppp /usr/local/lib*/accel-ppp \
+       /usr/share/accel-ppp /etc/accel-ppp.conf /etc/accel-ppp /var/log/accel-ppp /var/lib/accel-ppp \
+       /etc/logrotate.d/accel-ppp /etc/modules-load.d/l2tp.conf /etc/sysctl.d/99-l2tp.conf \
+       /usr/local/bin/xray /usr/local/etc/xray /usr/local/share/xray /var/log/xray 2>/dev/null || true
+modprobe -r l2tp_ppp l2tp_netlink l2tp_core 2>/dev/null || true
+sysctl -w net.ipv4.ip_forward=0 >/dev/null 2>&1 || true
+sysctl -p /etc/sysctl.d/99-aws-fast-sk5.conf >/dev/null 2>&1 || true
 if command -v fuser >/dev/null 2>&1; then
-  fuser -k "${SK5_PORT}/tcp" "${SK5_PORT}/udp" 2>/dev/null || true
+  fuser -k 1701/udp "${SK5_PORT}/tcp" "${SK5_PORT}/udp" 2>/dev/null || true
 fi
 
 echo ">>> [2/4] 下载 GitHub 预编译纯静态零依赖二进制 aws-sk5d (FastUDP v3)..."
